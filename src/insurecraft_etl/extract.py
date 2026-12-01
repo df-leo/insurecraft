@@ -1,7 +1,4 @@
-"""Extract: one function per source. Each returns a DataFrame and does NO cleaning.
-
-Keep an untouched copy of everything you extract (save_raw), so any run can be audited or replayed.
-"""
+"""Extract: one function per source. Each returns a DataFrame; save_raw keeps an untouched copy."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,39 +12,47 @@ POSTCODE_FIELDS = ["postcode", "region", "country", "admin_district", "latitude"
 
 
 def extract_claims(engine: Engine) -> pd.DataFrame:
-    """Return every row of claims_ops.claims, exactly as stored.
-
-    Hint: pd.read_sql(sql, engine)
-    """
-    raise NotImplementedError("TODO")
+    """All rows from the operational claims table, exactly as stored."""
+    return pd.read_sql("SELECT * FROM claims_ops.claims", engine)
 
 
 def extract_claim_payments(engine: Engine) -> pd.DataFrame:
-    """Return every row of claims_ops.claim_payments, exactly as stored."""
-    raise NotImplementedError("TODO")
+    """All rows from the operational payments table, exactly as stored."""
+    return pd.read_sql("SELECT * FROM claims_ops.claim_payments", engine)
 
 
 def extract_policyholders(path: str | Path) -> pd.DataFrame:
-    """Read the policyholder export.
-
-    Hint: read every column as text (dtype=str). The file mixes date formats and you will fix them later.
-    """
-    raise NotImplementedError("TODO")
+    """The policyholder export. Read every column as text: the file has mixed formats we fix later."""
+    return pd.read_csv(path, dtype=str)
 
 
 def lookup_postcodes(postcodes: list[str], session: requests.Session | None = None,
                      offline_file: str | None = None, batch_size: int = 100) -> pd.DataFrame:
-    """Look up postcodes on postcodes.io and return one row per postcode with POSTCODE_FIELDS as columns.
+    """Look up postcodes on postcodes.io (bulk endpoint, max 100 per call).
 
-    - Use the bulk endpoint: POST {"postcodes": [...]} to POSTCODES_API, at most 100 per call.
-    - Ask about each postcode once (de-duplicate first).
-    - Postcodes the API cannot find should come back with empty columns, not disappear.
-    - Accept a `session` argument so tests can pass in a fake one instead of calling the real API.
-    - If `offline_file` is set, read that CSV snapshot instead (your trainer's fallback if the API is down).
+    Postcodes the API cannot find come back with empty columns rather than being dropped.
+    If offline_file is set (trainer fallback when the API is down), read a snapshot instead.
     """
-    raise NotImplementedError("TODO")
+    unique = sorted({p for p in postcodes if p})
+    if offline_file:
+        snap = pd.read_csv(offline_file)
+        return pd.DataFrame({"postcode": unique}).merge(snap[POSTCODE_FIELDS], on="postcode", how="left")
+
+    session = session or requests.Session()
+    rows = []
+    for i in range(0, len(unique), batch_size):
+        batch = unique[i:i + batch_size]
+        resp = session.post(POSTCODES_API, json={"postcodes": batch}, timeout=30)
+        resp.raise_for_status()
+        for item in resp.json()["result"]:
+            found = item.get("result") or {}
+            rows.append({"postcode": item["query"], **{k: found.get(k) for k in POSTCODE_FIELDS[1:]}})
+    return pd.DataFrame(rows, columns=POSTCODE_FIELDS)
 
 
 def save_raw(df: pd.DataFrame, name: str, raw_dir: str | Path) -> Path:
-    """Write df to <raw_dir>/<name>.csv and return the path."""
-    raise NotImplementedError("TODO")
+    """Keep an untouched copy of what was extracted, so any run can be audited or replayed."""
+    path = Path(raw_dir) / f"{name}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False)
+    return path

@@ -1,8 +1,4 @@
-"""Transform: small functions you can test one at a time.
-
-Write each rule down as you decide it. In week 5 you will rebuild exactly these rules in dbt (SQL),
-and the two outputs must match.
-"""
+"""Transform: small, testable functions. Every rule here is mirrored in the week 5 dbt models."""
 from __future__ import annotations
 
 import hashlib
@@ -10,11 +6,21 @@ import re
 
 import pandas as pd
 
-# Canonical values. Map messy inputs to these, case- and whitespace-insensitively.
-PERILS = ["Escape of water", "Storm", "Flood", "Theft", "Fire", "Accidental damage", "Subsidence"]
-STATUSES = ["Open", "Settled", "Declined", "Closed", "Reopened"]
-PRODUCTS = ["Buildings", "Contents", "Buildings & Contents"]
+PERIL_MAP = {
+    "escape of water": "Escape of water", "storm": "Storm", "flood": "Flood", "theft": "Theft",
+    "fire": "Fire", "accidental damage": "Accidental damage", "subsidence": "Subsidence",
+}
+STATUS_MAP = {
+    "open": "Open", "settled": "Settled", "declined": "Declined", "closed": "Closed", "clsd": "Closed",
+    "reopened": "Reopened",
+}
+PRODUCT_MAP = {
+    "buildings": "Buildings", "contents": "Contents",
+    "buildings & contents": "Buildings & Contents", "buildings and contents": "Buildings & Contents",
+}
+CLOSED_STATUSES = {"Settled", "Declined", "Closed"}
 POSTCODE_RE = re.compile(r"^[A-Z]{1,2}[0-9][A-Z0-9]? [0-9][A-Z]{2}$")
+DATE_FORMATS = ["%Y-%m-%d", "%d/%m/%Y", "%d-%b-%Y"]
 
 SUMMARY_COLUMNS = [
     "claim_id", "policy_ref", "product", "claim_type", "peril", "region", "local_authority", "latitude",
@@ -23,12 +29,26 @@ SUMMARY_COLUMNS = [
 ]
 
 
-def normalise_postcode(value) -> str | None:
-    """WORKED EXAMPLE. Upper-case, remove spaces, re-insert the space before the last three characters,
-    then validate against POSTCODE_RE. Anything invalid or blank becomes None."""
+def tidy(value) -> str | None:
+    """Trim and collapse internal whitespace. Missing or blank becomes None."""
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return None
-    compact = str(value).upper().replace(" ", "")
+    text = " ".join(str(value).split())
+    return text or None
+
+
+def map_value(value, mapping: dict[str, str]) -> str | None:
+    """Case- and whitespace-insensitive lookup into a canonical mapping; unknown values become None."""
+    text = tidy(value)
+    return mapping.get(text.lower()) if text else None
+
+
+def normalise_postcode(value) -> str | None:
+    """Upper-case, remove spaces, re-insert the space before the last three characters, then validate."""
+    text = tidy(value)
+    if not text:
+        return None
+    compact = text.upper().replace(" ", "")
     if not 5 <= len(compact) <= 7:
         return None
     candidate = f"{compact[:-3]} {compact[-3:]}"
@@ -36,55 +56,83 @@ def normalise_postcode(value) -> str | None:
 
 
 def parse_mixed_date(value) -> pd.Timestamp | None:
-    """Parse '2021-03-04', '04/03/2021' or '04-Mar-2021'. Anything else becomes None.
-
-    Never let pandas guess: is 04/03 the 4th of March or the 3rd of April? Use explicit formats.
-    """
-    raise NotImplementedError("TODO")
+    """Parse ISO, DD/MM/YYYY or DD-Mon-YYYY. Anything else becomes None (never guess day/month order)."""
+    text = tidy(value)
+    if not text:
+        return None
+    for fmt in DATE_FORMATS:
+        try:
+            return pd.to_datetime(text, format=fmt)
+        except ValueError:
+            continue
+    return None
 
 
 def pseudonymise(policy_id: str, salt: str) -> str:
-    """Return a stable, non-reversible reference such as 'PH-1a2b3c4d5e6f'.
-
-    Use: "PH-" + sha256(salt + policy_id).hexdigest()[:12]. The salt comes from your trainer so every
-    group produces the same references.
-    """
-    raise NotImplementedError("TODO")
+    """Stable, non-reversible reference: the same policy always gets the same PH- code."""
+    return "PH-" + hashlib.sha256(f"{salt}{policy_id}".encode("utf-8")).hexdigest()[:12]
 
 
 def clean_claims(claims: pd.DataFrame) -> pd.DataFrame:
-    """Return valid claims only. Decide, test and document how you handle:
-    exact duplicate rows; messy peril and status values (map to PERILS / STATUSES, e.g. 'CLSD' means Closed);
-    missing loss or reported dates; reported dates before the loss date; repeated claim_ids.
-    """
-    raise NotImplementedError("TODO")
+    """Remove exact duplicates, standardise peril and status, drop incomplete or impossible claims."""
+    df = claims.drop_duplicates().copy()
+    df["peril"] = df["peril"].map(lambda v: map_value(v, PERIL_MAP))
+    df["status"] = df["status"].map(lambda v: map_value(v, STATUS_MAP))
+    for col in ["loss_date", "reported_date", "closed_date"]:
+        df[col] = pd.to_datetime(df[col])
+    df = df[df["peril"].notna() & df["status"].notna()]
+    df = df[df["loss_date"].notna() & df["reported_date"].notna()]
+    df = df[df["reported_date"] >= df["loss_date"]]
+    return df.drop_duplicates(subset="claim_id", keep="first").reset_index(drop=True)
 
 
 def clean_payments(payments: pd.DataFrame) -> pd.DataFrame:
-    """Return valid payments. Watch for exact duplicates and missing amounts.
-    Negative amounts are recoveries (money coming back): should they stay?"""
-    raise NotImplementedError("TODO")
+    """Remove exact duplicates and payments with no amount. Negative amounts are recoveries: keep them."""
+    df = payments.drop_duplicates().copy()
+    df["amount"] = pd.to_numeric(df["amount"])
+    df = df[df["amount"].notna()]
+    df["payment_date"] = pd.to_datetime(df["payment_date"])
+    return df.reset_index(drop=True)
 
 
 def clean_policyholders(policyholders: pd.DataFrame) -> pd.DataFrame:
-    """Return one row per policy with policy_id, product, postcode (normalised) and start_date (parsed).
-    Names and dates of birth must NOT leave this function."""
-    raise NotImplementedError("TODO")
+    """Standardise ids, product, postcode and dates; keep the first row per policy. Names stay behind."""
+    df = policyholders.copy()
+    df["policy_id"] = df["policy_id"].map(tidy).str.upper()
+    df["product"] = df["product"].map(lambda v: map_value(v, PRODUCT_MAP))
+    df["postcode"] = df["postcode"].map(normalise_postcode)
+    df["start_date"] = df["start_date"].map(parse_mixed_date)
+    df = df.drop_duplicates(subset="policy_id", keep="first")
+    return df[["policy_id", "product", "postcode", "start_date"]].reset_index(drop=True)
 
 
 def clean_postcodes(lookup: pd.DataFrame) -> pd.DataFrame:
-    """Return postcode, region, local_authority, latitude, longitude.
-    Hint: postcodes.io only gives a region for England. What should Scotland, Wales and Northern Ireland show?"""
-    raise NotImplementedError("TODO")
+    """One row per postcode. English postcodes carry a region; elsewhere fall back to the country."""
+    df = lookup.drop_duplicates(subset="postcode").copy()
+    df["region"] = df["region"].fillna(df["country"])
+    df = df.rename(columns={"admin_district": "local_authority"})
+    return df[["postcode", "region", "local_authority", "latitude", "longitude"]].reset_index(drop=True)
 
 
 def build_claims_summary(claims: pd.DataFrame, payments: pd.DataFrame, policyholders: pd.DataFrame,
                          postcodes: pd.DataFrame, as_of: str, salt: str) -> pd.DataFrame:
-    """One row per claim with SUMMARY_COLUMNS (see docs/brief.md for definitions).
+    """One row per valid claim, joined to its policy and location, with payment and timing metrics.
 
-    - total_paid and payment_count come from the cleaned payments (0 when a claim has none).
-    - days_to_report = reported_date - loss_date.
-    - days_open = closed_date - reported_date for closed claims, otherwise as_of - reported_date.
-    - policy_ref replaces policy_id.
+    Inputs are the CLEANED frames. Claims whose policy is missing from the export are excluded.
     """
-    raise NotImplementedError("TODO")
+    pay = (payments.groupby("claim_id")
+           .agg(total_paid=("amount", "sum"), payment_count=("amount", "size"))
+           .reset_index())
+    df = (claims.merge(policyholders[["policy_id", "product", "postcode"]], on="policy_id", how="inner")
+                .merge(pay, on="claim_id", how="left")
+                .merge(postcodes, on="postcode", how="left"))
+    df["total_paid"] = df["total_paid"].fillna(0).round(2)
+    df["payment_count"] = df["payment_count"].fillna(0).astype(int)
+    as_of_ts = pd.Timestamp(as_of)
+    end = df["closed_date"].where(df["status"].isin(CLOSED_STATUSES) & df["closed_date"].notna(), as_of_ts)
+    df["days_to_report"] = (df["reported_date"] - df["loss_date"]).dt.days
+    df["days_open"] = (end - df["reported_date"]).dt.days
+    df["policy_ref"] = df["policy_id"].map(lambda p: pseudonymise(p, salt))
+    for col in ["loss_date", "reported_date"]:
+        df[col] = df[col].dt.date
+    return df[SUMMARY_COLUMNS].sort_values("claim_id").reset_index(drop=True)

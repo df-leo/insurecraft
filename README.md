@@ -1,5 +1,4 @@
-# InsureCraft ETL — week 3 starter (cp0)
-Read `docs/brief.md`, `docs/user_stories.md` and `docs/definition_of_done.md`.
-1. Copy `.env.example` to `.env` and fill it in (your trainer has the details). Put `policyholders.csv` in `data/`.
-2. `pip install -r requirements.txt` then `pytest`.
-3. Fill in the TODOs in `src/insurecraft_etl/` and `main.py`, writing a test for each rule. Run with `python main.py`.
+# InsureCraft ETL — week 3 reference (cp1)
+Python ETL: `claims_ops` (Postgres) + `policyholders.csv` + postcodes.io → `claims_summary` in your schema.
+Set up `.env` from `.env.example`, put `policyholders.csv` in `data/`, then `pip install -r requirements.txt`, `pytest`, `python main.py`.
+Cleaning rules are documented in `src/insurecraft_etl/transform.py`. Week 4 groups start from here.
