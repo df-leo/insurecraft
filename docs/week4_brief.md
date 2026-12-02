@@ -3,7 +3,7 @@
 ## The question
 InsureCraft's head of claims wants to know where claims get stuck. The answer is in the claim events log: every status change and every handler action on every claim, about 3 million rows. That is too much to work with comfortably in pandas, so you will use PySpark on Databricks, bring a small summary back to Postgres, and show it in a Streamlit dashboard.
 
-**Wednesday 2 December, 09:00–12:00 and 13:00–15:00. Presentations Thursday 3 December, 09:00–11:00.**
+**Wednesday 2 December, 09:00–12:00 and 13:00–15:00. Presentations Thursday 3 December, 10:00–12:00.**
 
 ## 09:00–09:15 · Start from the reference
 Your group has changed. Clone checkpoint `cp1-etl`, set up `.env` with this week's schema (for example `w4_g3`), and run `python main.py`. You now have a working `claims_summary` and `data/processed/claims_summary.csv`.
