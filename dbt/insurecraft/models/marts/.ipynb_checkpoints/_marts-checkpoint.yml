@@ -1,0 +1,9 @@
+version: 2
+
+models:
+  - name: claims_summary
+    description: One row per valid claim, joined to its policy and location, with payment and timing metrics.
+    columns:
+      - name: claim_id
+        data_tests: [unique, not_null]
+      # TODO: add tests for policy_ref (not null), peril and status (accepted_values), total_paid (not null).
